@@ -74,8 +74,28 @@ export function getConfig() {
   return { keyFile: undefined, siteUrl: siteUrl || siteUrls[0], siteUrls };
 }
 
+/**
+ * The service account key file. Kept apart from getConfig() because building
+ * the client needs credentials only: list_properties has to work before a
+ * default property is chosen, since it is how you find one.
+ */
+function serviceAccountKeyFile(): string {
+  const keyFile = process.env.GSC_KEY_FILE;
+  if (!keyFile) {
+    throw new Error(
+      "GSC_KEY_FILE environment variable is required in service_account mode. " +
+      "Set it to the path of your service account JSON key file, " +
+      "or switch to OAuth by setting GSC_AUTH_MODE=oauth."
+    );
+  }
+  if (!fs.existsSync(keyFile)) {
+    throw new Error(`Service account key file not found at: ${keyFile}`);
+  }
+  return keyFile;
+}
+
 async function getServiceAccountClient(): Promise<searchconsole_v1.Searchconsole> {
-  const { keyFile } = getConfig();
+  const keyFile = serviceAccountKeyFile();
 
   // Same scope set as the OAuth flow, including auth/indexing on the full
   // tier so submit_url / submit_batch work in service-account mode too (#2).
@@ -84,14 +104,15 @@ async function getServiceAccountClient(): Promise<searchconsole_v1.Searchconsole
     scopes: scopesForTier(getScopeTier()),
   });
 
-  google.options({ auth });
-  return google.searchconsole("v1");
+  // The client carries its own credentials. Setting them globally with
+  // google.options() let the Indexing API client replace them, after which
+  // every Search Console call failed with 403 until a restart (#15).
+  return google.searchconsole({ version: "v1", auth });
 }
 
 async function getOAuthClient(): Promise<searchconsole_v1.Searchconsole> {
   const oauth2Client = await authenticateWithOAuth();
-  google.options({ auth: oauth2Client });
-  return google.searchconsole("v1");
+  return google.searchconsole({ version: "v1", auth: oauth2Client });
 }
 
 export async function getSearchConsoleClient(): Promise<searchconsole_v1.Searchconsole> {
