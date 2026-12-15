@@ -1,12 +1,15 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.contentRecommendations = contentRecommendations;
+const analytics_js_1 = require("../analytics.js");
+const attach_js_1 = require("../genai/attach.js");
 const quick_wins_js_1 = require("./quick-wins.js");
 const content_gaps_js_1 = require("./content-gaps.js");
 const cannibalization_check_js_1 = require("./cannibalization-check.js");
 async function contentRecommendations(days = 28, maxRecommendations = 10) {
     const [wins, gaps, cannibalization] = await Promise.all([
-        (0, quick_wins_js_1.quickWins)(days, 50, 15),
+        // The recommendations read the queries and the opportunity only, so quick_wins runs without its AI line.
+        (0, quick_wins_js_1.quickWins)(days, 50, 15, { fetchAllRows: analytics_js_1.fetchAllRows, fetchGenAiRows: attach_js_1.noAiLine }),
         (0, content_gaps_js_1.contentGaps)(90, 30, 20),
         (0, cannibalization_check_js_1.cannibalizationCheck)(days, 30),
     ]);

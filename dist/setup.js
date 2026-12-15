@@ -54,6 +54,7 @@ const readline = __importStar(require("node:readline/promises"));
 const child_process_1 = require("child_process");
 const oauth_js_1 = require("./oauth.js");
 const embedded_client_js_1 = require("./embedded-client.js");
+const platform_js_1 = require("./platform.js");
 const USAGE = `
 Usage: npx suganthan-gsc-mcp setup [options]
 
@@ -339,7 +340,10 @@ async function runSetup(argv) {
             const auth = await (0, oauth_js_1.authenticateWithOAuth)();
             const sc = googleapis_1.google.searchconsole({ version: "v1", auth });
             const res = await sc.sites.list({});
-            const sites = (res.data.siteEntry || []).filter((s) => s.siteUrl);
+            // Platform accounts are in this list since December 2026. Keep a verified website as the first, default choice.
+            const sites = (res.data.siteEntry || [])
+                .filter((s) => s.siteUrl)
+                .sort((a, b) => (0, platform_js_1.pickerRank)(a.siteUrl, a.permissionLevel) - (0, platform_js_1.pickerRank)(b.siteUrl, b.permissionLevel));
             console.log(`\nConnected. Your Google account has ${sites.length} Search Console propert${sites.length === 1 ? "y" : "ies"}.`);
             if (!siteUrl) {
                 if (sites.length === 0) {
@@ -355,7 +359,12 @@ async function runSetup(argv) {
                     console.log(`Default property: ${siteUrl}`);
                 }
                 else {
-                    sites.forEach((s, i) => console.log(`  [${i + 1}] ${s.siteUrl}  (${s.permissionLevel})`));
+                    sites.forEach((s, i) => {
+                        // Platform properties (YouTube, Instagram, TikTok, X) read better with the account named.
+                        const p = s.platformProperty;
+                        const account = p ? `${(0, platform_js_1.platformName)(p.platform) || "Platform"}${p.handle ? ` @${p.handle}` : ""}, ` : "";
+                        console.log(`  [${i + 1}] ${s.siteUrl}  (${account}${s.permissionLevel})`);
+                    });
                     const pick = await prompter.ask(`Default property [1-${sites.length}]: `, "1");
                     const idx = Math.min(Math.max(parseInt(pick, 10) || 1, 1), sites.length) - 1;
                     siteUrl = sites[idx].siteUrl;

@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.classifyQuery = classifyQuery;
 exports.genaiConversationQueries = genaiConversationQueries;
 const analytics_js_1 = require("../analytics.js");
+const attach_js_1 = require("../genai/attach.js");
+const split_js_1 = require("../genai/split.js");
 /**
  * genai_conversation_queries — surfaces AI-conversation exhaust hiding in the
  * regular Search Analytics query dimension.
@@ -91,11 +93,12 @@ const BUCKET_MEANING = {
 const CANNOT_SEE = [
     "Anonymised (rare) queries are excluded by Google, so every number is a floor, not a total.",
     "AI Overviews and AI Mode cannot be told apart at query level; both fold into the web search type.",
+    "Which of these queries produced an AI answer. Google reports clicks and impressions inside AI answers per page (genai_pages) and gives no queries for them, so the two can be set side by side per page and never joined per query.",
     "Classification reads query shape, not certainty. A phrase like 'is it agent ready' can also be typed deliberately; treat single rows as evidence, not statistics.",
     "The operator behind tracker probes and agent harnesses is not identifiable from Search Console data alone.",
     "Impressions in probe and harness buckets are machine-generated views, not people.",
 ];
-async function genaiConversationQueries(days = 480, minImpressions = 1, maxRowsPerBucket = 50, includeTimeline = true, siteUrl) {
+async function genaiConversationQueries(days = 480, minImpressions = 1, maxRowsPerBucket = 50, includeTimeline = true) {
     const { startDate, endDate } = (0, analytics_js_1.getDateRange)(days);
     const prefilter = [
         ARTEFACT_SRC,
@@ -121,7 +124,7 @@ async function genaiConversationQueries(days = 480, minImpressions = 1, maxRowsP
             },
         ],
         type: "web",
-    }, siteUrl);
+    });
     // Aggregate per query (rows arrive per query x page).
     const byQuery = new Map();
     for (const r of rows) {
@@ -193,7 +196,7 @@ async function genaiConversationQueries(days = 480, minImpressions = 1, maxRowsP
                 },
             ],
             type: "web",
-        }, siteUrl);
+        });
         const monthly = new Map();
         for (const r of dateRows) {
             const month = r.keys[0].slice(0, 7);
@@ -205,6 +208,56 @@ async function genaiConversationQueries(days = 480, minImpressions = 1, maxRowsP
         timeline = [...monthly.entries()]
             .sort((a, b) => a[0].localeCompare(b[0]))
             .map(([month, m]) => ({ month, ...m }));
+    }
+    // v2.6: Google now reports clicks and impressions from links inside AI
+    // answers per page (no queries). Joining that to the pages these fragments
+    // reach puts the two halves side by side: the queries Google will show on
+    // one side, the AI numbers it will show on the other. An extra; the result
+    // stands without it.
+    let aiAnswersOnLandingPages;
+    try {
+        const aiWindow = (0, analytics_js_1.clampToGenAiStart)({ startDate, endDate });
+        if (!aiWindow.empty) {
+            const window = { startDate: aiWindow.startDate, endDate: aiWindow.endDate };
+            const landing = new Map();
+            for (const b of ["artefact", "pivot", "conversational"]) {
+                for (const row of buckets[b]) {
+                    const main = row.top_pages[0];
+                    if (!main)
+                        continue;
+                    const seen = landing.get(main.page) || { queries: 0, impressions: 0 };
+                    landing.set(main.page, { queries: seen.queries + 1, impressions: seen.impressions + row.impressions });
+                }
+            }
+            // The page pull is only worth making when there is AI data to set beside it.
+            const aiByPage = landing.size > 0 ? await (0, attach_js_1.aiCountsByPage)(window) : null;
+            if (aiByPage && aiByPage.size > 0) {
+                const pageRows = await (0, analytics_js_1.fetchAllRows)({ ...window, dimensions: ["page"], type: "web" });
+                const pageImpressions = new Map(pageRows.map((r) => [r.keys[0], r.impressions]));
+                aiAnswersOnLandingPages = {
+                    ai_window: window,
+                    note: `Conversation counts cover the whole period above. AI numbers cover ${window.startDate} to ${window.endDate}, because Google's AI data starts on ${analytics_js_1.GENAI_DATA_START}. ` +
+                        "Counts the reply, pivot and conversational buckets only, by each query's main landing page.",
+                    rows: [...landing.entries()]
+                        .sort((a, b) => b[1].impressions - a[1].impressions)
+                        .slice(0, 15)
+                        .map(([page, l]) => {
+                        const ai = aiByPage.get(page) || { clicks: 0, impressions: 0 };
+                        return {
+                            page,
+                            conversation_queries: l.queries,
+                            conversation_impressions: l.impressions,
+                            ai_impressions: ai.impressions,
+                            ai_clicks: ai.clicks,
+                            ai_share_of_page_impressions_pct: (0, split_js_1.pct)(ai.impressions, pageImpressions.get(page) || 0),
+                        };
+                    }),
+                };
+            }
+        }
+    }
+    catch {
+        // Leave it out.
     }
     return {
         period: { startDate, endDate },
@@ -221,6 +274,7 @@ async function genaiConversationQueries(days = 480, minImpressions = 1, maxRowsP
             },
         ])),
         artefact_timeline_monthly: timeline,
+        ai_answers_on_landing_pages: aiAnswersOnLandingPages,
         what_this_cannot_see: CANNOT_SEE,
     };
 }

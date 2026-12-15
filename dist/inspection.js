@@ -2,7 +2,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inspectUrl = inspectUrl;
 const auth_js_1 = require("./auth.js");
+const platform_js_1 = require("./platform.js");
 async function inspectUrl(url) {
+    (0, platform_js_1.assertNotPlatformProperty)("URL Inspection");
     const client = await (0, auth_js_1.getSearchConsoleClient)();
     const { siteUrl } = (0, auth_js_1.getConfig)();
     const response = await client.urlInspection.index.inspect({

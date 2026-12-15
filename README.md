@@ -9,18 +9,20 @@
 [![MCP server](https://img.shields.io/badge/MCP-server-305686?style=flat-square&labelColor=24292f&logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io/)
 [![Works with Claude Desktop and Claude Code](https://img.shields.io/badge/Claude-Desktop%20%2B%20Code-305686?style=flat-square&labelColor=24292f&logo=claude&logoColor=white)](#quick-start)
 [![Google Search Console API](https://img.shields.io/badge/Google%20Search%20Console-API-305686?style=flat-square&labelColor=24292f&logo=googlesearchconsole&logoColor=white)](https://developers.google.com/webmaster-tools)
-[![31 tools](https://img.shields.io/badge/tools-31-305686?style=flat-square&labelColor=24292f)](#all-31-tools)
+[![36 tools](https://img.shields.io/badge/tools-36-305686?style=flat-square&labelColor=24292f)](#all-36-tools)
 [![Privacy: local first](https://img.shields.io/badge/privacy-local%20first-305686?style=flat-square&labelColor=24292f&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHJlY3Qgd2lkdGg9IjE4IiBoZWlnaHQ9IjExIiB4PSIzIiB5PSIxMSIgcng9IjIiIHJ5PSIyIi8%2BPHBhdGggZD0iTTcgMTFWN2E1IDUgMCAwIDEgMTAgMHY0Ii8%2BPC9zdmc%2BCg%3D%3D)](#what-makes-this-different-from-other-google-search-console-mcp-servers)
 
 An MCP server for Google Search Console that lets you ask Claude questions about your search data and get real answers. Not raw API rows. Actual analysis.
 
-31 tools. OAuth or service account. Free and open source. Runs on your machine: your data goes straight from this computer to Google, and nothing passes through anyone else's servers.
+36 tools. OAuth or service account. Free and open source. Runs on your machine: your data goes straight from this computer to Google, and nothing passes through anyone else's servers.
 
 https://github.com/user-attachments/assets/ef131907-4461-4c6a-8080-770f8162dbf2
 
 Also on [YouTube](https://www.youtube.com/watch?v=U0FGD6SXQt8).
 
 > **Full setup guide with screenshots:** [suganthan.com/blog/google-search-console-mcp-server/](https://suganthan.com/blog/google-search-console-mcp-server/)
+
+> **v2.6.0 update (December 2026):** Google put AI Overviews and AI Mode into the Search Console API on 9 December, clicks included, and this release puts that data to work. `click_loss_breakdown` takes a change in clicks and splits it into four lines that add up exactly, one of which is how much moved with your links being inside AI answers. `genai_pages` shows which pages win or lose when AI answers show them. `genai_overview` gives the share of your clicks that comes through AI answers by month, device and country. `traffic_drops`, `content_decay`, `ctr_opportunities` and the multi site dashboard carry an AI line too. Platform properties work as well, so your YouTube, Instagram, TikTok and X accounts can be queried like any site. Also in this release, from two community pull requests, are branded against non-branded, multimodal search and `site_url` on every tool.
 
 > **v2.5.0 update (August 2026):** new tool `image_page_audit` closes the image SEO loop. The v2.3 suite tells you which pages fail in image search; this one fetches those pages from your own site and tells you why: alt text, filenames, dimension attributes, lazy loading on the LCP image, formats and weights, the ~250x200 indexing minimum, ImageObject/licensable schema, max-image-preview, and the metadata inside the image files (camera EXIF to strip, IPTC to keep, DigitalSourceType on AI images). It only ever fetches the URLs you give it. Launch post with the whole 8-tool workflow on real client data: ["One Page Earned 102,657 Image Impressions and 2 Clicks"](https://suganthan.com/blog/gsc-mcp-image-seo-tools/).
 
@@ -67,6 +69,10 @@ Also on [YouTube](https://www.youtube.com/watch?v=U0FGD6SXQt8).
 ## What you can ask
 
 ```
+"How much of my Google traffic comes through AI answers?"
+"My clicks fell last month. How much of that moved with AI answers?"
+"Which pages win or lose when they show up in AI answers?"
+"What changed in AI answers this week?"
 "What are my quick win keywords?"
 "Which pages lost traffic this month and why?"
 "What content is decaying?"
@@ -79,6 +85,8 @@ Also on [YouTube](https://www.youtube.com/watch?v=U0FGD6SXQt8).
 "Is /blog/my-post/ indexed? If not, why?"
 "Generate a full performance report and save it"
 "Show me a dashboard across all my sites"
+"List my properties, including my YouTube and X accounts"
+"Split my traffic into branded and non-branded"
 "Submit this URL for indexing: https://mysite.com/new-post/"
 "Batch submit all my new blog posts for indexing"
 "List my sitemaps and their status"
@@ -153,14 +161,6 @@ First use opens a browser for Google sign in. Token is cached after that (locall
 }
 ```
 
-### Generative AI (v2.4)
-
-Google's Generative AI performance report has no API, no BigQuery export, and no searchAppearance value. But Google counts every AI Mode follow-up as a brand-new query and folds AI Mode and AI Overviews into the web search type, so AI-conversation exhaust leaks into the regular query dimension with real impressions, positions and clicks. This tool mines it.
-
-| Tool | What it answers |
-|---|---|
-| `genai_conversation_queries` | Which of your queries are actually AI-conversation exhaust: bare replies to the AI ("yes", "go on"), "what about X" pivot follow-ups, conversational questions, AI-visibility tracker probes, and full agent prompts logged as queries. Seven classified buckets with landing pages, plus a monthly timeline showing when reply-artefacts first appeared on your property |
-
 ### Indexing API (optional)
 
 To use `submit_url`, `submit_batch`, and `submit_sitemap`:
@@ -183,29 +183,64 @@ For multiple properties, add `GSC_SITE_URLS`:
 
 You can also point a single call at any property your credentials can see without touching the config: every tool that queries a property takes an optional `site_url` parameter, `quick_wins` and `inspect_url` included. Only `submit_url` and `submit_batch` (the Indexing API is URL-based), `image_page_audit` (fetches pages directly) and `multi_site_dashboard` (takes `site_urls`) go without it. Each result names the property it ran against in `_meta.site_url`. "Which pages get image impressions but no clicks on sc-domain:secondsite.com?" just works.
 
-## All 31 tools
+### Platform properties (v2.6)
+
+Search Console also lists the YouTube, Instagram, TikTok and X accounts you've verified, and since 9 December 2026 the API returns them. Ask Claude to list your properties, then point any search performance tool at one with `site_url`, for example `sc-creator-profile:twitter.com/yourhandle`. Queries, pages, countries, devices and AI answers all work, so you can see which searches your profile or your videos show up for. URL Inspection and sitemaps are for websites only, and those tools say so if you try. An account that's listed but not verified returns no data, and `list_properties` marks it.
+
+## All 36 tools
 
 ### Analysis
 
 | Tool | What it answers |
 |---|---|
 | `site_snapshot` | How is the site doing overall? Clicks, impressions, CTR, position with period comparison |
-| `quick_wins` | Keywords at positions 4-15 with high impressions, scored by opportunity |
-| `ctr_opportunities` | Pages with high impressions but CTR below expected for their position |
-| `traffic_drops` | What lost traffic, and whether it's a ranking loss, CTR collapse, or demand decline |
+| `quick_wins` | Keywords at positions 4-15 with high impressions, scored by opportunity, with each query's main page and that page's share of impressions inside AI answers |
+| `ctr_opportunities` | Pages with high impressions but CTR below expected for their position, ranked on the impressions outside AI answers, where a title can make a difference |
+| `traffic_drops` | What lost traffic, and whether it's a ranking loss, CTR collapse, demand decline, or a shift into AI answers |
 | `content_gaps` | Topics with search demand but no real content targeting them |
 | `cannibalization_check` | Keywords where multiple pages compete against each other |
-| `content_decay` | Pages declining across three consecutive 30-day periods |
+| `content_decay` | Pages declining across three consecutive 30-day periods, with the share of impressions inside AI answers in each |
 | `topic_cluster_performance` | Aggregated performance for all pages matching a URL path pattern |
 | `ctr_vs_benchmark` | Your actual CTR per position vs industry benchmarks |
 | `inspect_url` | Is this URL indexed? Last crawl date, canonical, robots/noindex issues |
 | `check_alerts` | Position drops, CTR collapses, click losses, disappeared pages. Severity-rated |
 | `content_recommendations` | Prioritised actions: pages to update, content to create, pages to consolidate |
-| `advanced_search_analytics` | Custom queries with flexible dimensions and filters, including `brandedClassification`, multi-country / multi-device `filter_lists`, and `search_type: webMultimodal` |
+| `advanced_search_analytics` | Custom queries with flexible dimensions and filters, including `brandedClassification`, multi-country / multi-device `filter_lists`, `search_type: webMultimodal`, and `scope: generativeAi` for AI answers only |
 | `branded_vs_non_branded` | Branded vs non-branded split from Google's own classification: totals, share, change vs the previous period, daily trend, top queries and pages per side |
 | `multimodal_search_overview` | Google Lens, Circle to Search and image-upload performance: totals, size relative to web, top pages, countries, devices, daily trend |
 | `generate_report` | Full markdown report saved to disk |
-| `multi_site_dashboard` | Health check across all properties in one command |
+| `multi_site_dashboard` | Health check across all properties in one command, with the clicks that came through AI answers. Platform properties are labelled with platform and handle |
+| `list_properties` | Every property your credentials can see: websites and platform properties (YouTube, Instagram, TikTok, X), with platform, handle and permission. The way to find a `site_url` (v2.6) |
+
+### Generative AI (v2.4 + v2.6)
+
+Since 9 December 2026 the Search Console API returns clicks, impressions and CTR for links shown inside AI Overviews and AI Mode, back to 18 May 2026. Google reports the two together, with no queries and no position. Those numbers are a subset of your web search numbers, so these tools pull both and subtract, which gives you the side by side view Search Console doesn't show.
+
+| Tool | What it answers |
+|---|---|
+| `click_loss_breakdown` | My clicks fell. How much of that moved with AI answers? Splits the change in clicks between two periods into four lines that add up exactly: appearing in more or fewer searches, more or fewer of those appearances being inside AI answers, the click rate outside AI answers, and the click rate inside them. For the property and each page, or one page. Defaults to the last 28 days against the 28 before, and takes dates for any two periods (v2.6) |
+| `genai_pages` | Which pages win or lose when they show up in AI answers. A verdict per page (earns from AI, loses when AI shows it, shown and never clicked, hardly clicked anywhere, about the same) with what to do about each, and how much of a page's AI visibility must sit on searches whose query Google hides (v2.6) |
+| `genai_overview` | How much of your Google traffic comes through AI answers. Clicks and impressions inside AI answers beside everything else, the trend by week or month, devices, countries, markets where AI answers switched on, plus Discover and multimodal search (v2.6) |
+| `genai_changes` | What changed in AI answers since the period before: pages that entered, left, doubled or halved, and countries where AI answers switched on or off (v2.6) |
+| `genai_conversation_queries` | Which of your queries are actually AI-conversation exhaust: bare replies to the AI ("yes", "go on"), "what about X" pivot follow-ups, conversational questions, AI-visibility tracker probes, and full agent prompts logged as queries. Seven classified buckets with landing pages, plus a monthly timeline showing when reply-artefacts first appeared on your property. Since v2.6 it also sets those landing pages beside Google's AI clicks for the same pages (v2.4) |
+
+Google doesn't give queries for AI answers, so `genai_conversation_queries` is still the only query level evidence there is. It works because Google counts every AI Mode follow-up as a brand-new query and folds AI Mode and AI Overviews into the web search type, so conversation fragments show up in the regular query data with real impressions, positions and clicks.
+
+What `click_loss_breakdown` returns, on my own guide to this server, September against October 2026:
+
+```
+750 to 650 clicks. Mostly the share inside AI answers.
+
+You appeared in fewer searches                    -43
+More of your appearances were inside AI answers  -122   (19% to 39% of impressions)
+Click rate outside AI answers                     +69
+Click rate inside AI answers                       -4
+Change in clicks                                 -100
+```
+
+About 3,600 appearances moved inside AI answers. Outside, in September, they were clicked 4.63% of the time. Inside, in October, 1.23%. That's the 122. The appearances that moved are valued at what they earned where they were and what they earn where they are now, and the two click rate lines cover the appearances that stayed put. A month later the same page lost 372 clicks. The share inside AI answers had barely moved, and the loss was in appearances and the click rate outside AI answers.
+
+One limit decides how to read every number here. Google counts an AI answer only when your link is inside it. An AI answer that shows above your result without linking to you is a normal appearance in this data, and whatever it costs you is counted in the click rate outside AI answers. An AI Mode answer that leaves you out records nothing for you, so that loss shows up as fewer appearances. So these tools measure what moved with your links being inside AI answers, and they can't show that a fall had nothing to do with AI. Each AI tool lists that under what it can't see, and `click_loss_breakdown` repeats it in the verdict whenever a loss that the share inside AI answers doesn't explain is on either of those two lines.
 
 ### Image SEO (v2.3 + v2.5)
 
@@ -247,6 +282,8 @@ These tools pass `type=image` to the GSC Search Analytics API, which most third-
 
 **Visual dashboards.** Results render as rich, interactive visualisations in Claude Desktop. Summary cards, colour coded indicators, bar charts, and tabbed sections. Not plain text dumps.
 
+**AI answers split out.** Google reports AI Overviews and AI Mode in a separate report and never puts them beside the rest of your traffic. The AI tools here pull every number both ways and subtract, so you can see what comes through AI answers and what doesn't, per page and per day, and how much of a drop moved with them.
+
 **Fresh data.** Uses `dataState: 'all'` so data matches the GSC dashboard, not 2-3 days stale.
 
 **Proactive, not reactive.** Alerting, content recommendations, and scheduled reports catch problems before you think to look.
@@ -272,7 +309,7 @@ Step-by-step setup with screenshots, use cases, and examples:
 
 ## Changelog
 
-**Unreleased** Support for the [Search Analytics API additions of 16 November 2026](https://developers.google.com/search/blog/2026/11/search-analytics-api-update). `branded_vs_non_branded` uses the new `brandedClassification` dimension to split performance into branded and non-branded traffic with Google's own classification, rather than a regex you maintain. `multimodal_search_overview` reads `type=webMultimodal` (Google Lens, Circle to Search on Android, image uploads in Search). `advanced_search_analytics` gains `filter_lists` for multi-country and multi-device filtering in one call (the API's `filterLists`), accepts `brandedClassification` and `searchAppearance` as dimensions and filters, and accepts `search_type: webMultimodal`. Limits that come from Google, verified against the live API: branded data starts on 2026-02-21 and exists only for top-level properties with enough volume (ineligible properties return no rows, reported as `eligible: false`); `brandedClassification` cannot be combined with a query filter; multimodal search cannot be grouped or filtered by query or by `brandedClassification`; filter lists accept only `country` and `device`, and a dimension cannot appear in both a filter and a filter list.
+**v2.6.0** Generative AI clicks, platform properties, and three changes from the community. Google added `scope: generativeAi` to the Search Analytics API on 9 December 2026 ([announcement](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms)). It returns clicks, impressions and CTR for links inside AI Overviews and AI Mode, from 18 May 2026, with no queries and no position. `genai_overview`, `genai_pages`, `click_loss_breakdown` and `genai_changes` read that scope and subtract it from the overall numbers. `click_loss_breakdown` splits the change in clicks between two periods into appearances, the share of appearances inside AI answers, the click rate outside AI answers and the click rate inside them, and the four lines add up to the change exactly. Google counts an AI answer only when it links to you, so an AI answer that leaves you out is a normal appearance in this data or no appearance at all; each AI tool lists that under what it can't see. `traffic_drops`, `content_decay`, `ctr_opportunities`, `quick_wins`, `multi_site_dashboard` and `genai_conversation_queries` gain an AI line, and each leaves it out when Google has no AI data for the period, so their results are what they were. `generate_report` and `content_recommendations` don't read those lines, so they don't make AI requests. `advanced_search_analytics` takes `scope` and the `hour` dimension. Checked against the live API: the AI numbers never exceeded the overall numbers on any day or page, and they matched the Search Console report to the impression on the property tested. Limits that come from Google: the AI scope works with web, multimodal and Discover only, refuses `query`, `searchAppearance` and `brandedClassification`, and returns no position. The tools also pass on Google's own dated data problems as notes, so they don't read as real movement: too few AI impressions logged on 9 to 11 November 2026, and branded queries relabelled on 5 December 2026. The same Google release put platform properties (YouTube, Instagram, TikTok and X accounts) into the API. A new tool, `list_properties`, lists them with platform and handle beside your websites, and URL Inspection and the sitemaps tools stop with a plain message on a platform property, because Google has neither for them. Every tool that queries a property now takes `site_url`, which is what makes platform properties usable and what [pauljlange](https://github.com/pauljlange) asked for in [#9](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/issues/9). That change is [David Wulf](https://github.com/david-wulf)'s, from [#16](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/pull/16). Support for the [Search Analytics API additions of 16 November 2026](https://developers.google.com/search/blog/2026/11/search-analytics-api-update) is [Ryan McBride](https://github.com/visualizedigital)'s, from [#20](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/pull/20). `branded_vs_non_branded` uses the new `brandedClassification` dimension to split performance into branded and non-branded traffic with Google's own classification, rather than a regex you maintain. `multimodal_search_overview` reads `type=webMultimodal` (Google Lens, Circle to Search on Android, image uploads in Search). `advanced_search_analytics` gains `filter_lists` for multi-country and multi-device filtering in one call (the API's `filterLists`), accepts `brandedClassification` and `searchAppearance` as dimensions and filters, and accepts `search_type: webMultimodal`. Limits that come from Google, verified against the live API: branded data starts on 2026-02-21 and exists only for top-level properties with enough volume (ineligible properties return no rows, reported as `eligible: false`); `brandedClassification` cannot be combined with a query filter; multimodal search cannot be grouped or filtered by query or by `brandedClassification`; filter lists accept only `country` and `device`, and a dimension cannot appear in both a filter and a filter list. Fixed: date windows are now worked out on UTC calendar days, where they could come out a day long or short for an hour a day when a window spanned a clock change. Fixed: in service account mode, one `submit_url` or `submit_batch` call used to break every later Search Console call with a 403 until the server restarted, because the Indexing API client replaced the shared credentials. Each client now has its own. Credit to [elrazez](https://github.com/elrazez) for the report in [#15](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/issues/15). This is also the first release with a test suite (`npm test`).
 
 **v2.5.1** Three fixes from the issue queue. The sitemaps tools now call `sc-domain:` properties as-is, which the Sitemaps API supports and always has; the old URL-prefix rewrite manufactured a 403, blamed the API for it, and on some accounts silently returned a stale URL-prefix property's sitemap list instead of the domain property's. The rewrite survives only as a fallback for accounts whose permission genuinely lives on a URL-prefix property. Credit to [pauljlange](https://github.com/pauljlange) for proving the premise wrong with raw API calls. Service-account mode now requests the same scope set as the OAuth flow, so `submit_url` and `submit_batch` work with service accounts and the `GSC_SCOPES=readonly` tier applies there too; the OAuth half of this shipped earlier via [tomschmidty12-sys](https://github.com/tomschmidty12-sys)'s PR, after [stuli1989](https://github.com/stuli1989) reported it and sent the first fix for both modes in [#3](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/pull/3). And the Google client libraries are bumped (googleapis 144 to 176, google-auth-library 10, gaxios 7) so token fetches use Node's native fetch; the old node-fetch path failed to decompress Google's gzip token responses on Node 22 and newer, which broke service accounts, most visibly on Windows. Credit to [wilotas](https://github.com/wilotas) for the full diagnosis and the verified fix. Also fixed: the one-click desktop bundle. Every previous `.mcpb` shipped without the googleapis package internals (the packer silently pruned them), so the extension could never start, and "Unable to connect to extension server" was this bug, not your config. The v2.5.1 bundle carries the complete production dependency tree and was runtime-tested against the live API before upload, which is why it is bigger. Credit to [VeloWulf](https://github.com/VeloWulf) for the report.
 

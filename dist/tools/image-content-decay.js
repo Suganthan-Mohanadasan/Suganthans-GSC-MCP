@@ -2,9 +2,6 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.imageContentDecay = imageContentDecay;
 const analytics_js_1 = require("../analytics.js");
-function formatDate(date) {
-    return date.toISOString().split("T")[0];
-}
 /**
  * Image-search version of content-decay. Three 30-day windows running
  * back from yesterday. Pages with a consistent decline across all three
@@ -13,42 +10,27 @@ function formatDate(date) {
  * Default minimum p3 clicks is lower than the web equivalent because image
  * search produces lower click volumes overall.
  */
-async function imageContentDecay(minPeriod3Clicks = 5, siteUrl) {
-    const now = new Date();
-    now.setDate(now.getDate() - 1);
-    // Period 1: 0-30 days ago (most recent)
-    const p1End = new Date(now);
-    const p1Start = new Date(now);
-    p1Start.setDate(p1Start.getDate() - 29);
-    // Period 2: 31-60 days ago
-    const p2End = new Date(p1Start);
-    p2End.setDate(p2End.getDate() - 1);
-    const p2Start = new Date(p2End);
-    p2Start.setDate(p2Start.getDate() - 29);
-    // Period 3: 61-90 days ago (oldest)
-    const p3End = new Date(p2Start);
-    p3End.setDate(p3End.getDate() - 1);
-    const p3Start = new Date(p3End);
-    p3Start.setDate(p3Start.getDate() - 29);
+async function imageContentDecay(minPeriod3Clicks = 5) {
+    // Three periods of 30 days. The most recent ends yesterday.
+    const range1 = { startDate: (0, analytics_js_1.daysAgo)(30), endDate: (0, analytics_js_1.daysAgo)(1) };
+    const range2 = { startDate: (0, analytics_js_1.daysAgo)(60), endDate: (0, analytics_js_1.daysAgo)(31) };
+    const range3 = { startDate: (0, analytics_js_1.daysAgo)(90), endDate: (0, analytics_js_1.daysAgo)(61) };
     const [rows1, rows2, rows3] = await Promise.all([
         (0, analytics_js_1.fetchAllRows)({
-            startDate: formatDate(p1Start),
-            endDate: formatDate(p1End),
+            ...range1,
             dimensions: ["page"],
             type: "image",
-        }, siteUrl),
+        }),
         (0, analytics_js_1.fetchAllRows)({
-            startDate: formatDate(p2Start),
-            endDate: formatDate(p2End),
+            ...range2,
             dimensions: ["page"],
             type: "image",
-        }, siteUrl),
+        }),
         (0, analytics_js_1.fetchAllRows)({
-            startDate: formatDate(p3Start),
-            endDate: formatDate(p3End),
+            ...range3,
             dimensions: ["page"],
             type: "image",
-        }, siteUrl),
+        }),
     ]);
     const toMap = (rows) => {
         const map = new Map();

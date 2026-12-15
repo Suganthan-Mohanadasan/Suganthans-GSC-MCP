@@ -1,3 +1,4 @@
+import { DimensionFilterList, Scope, SearchType } from "../analytics.js";
 interface Filter {
     dimension: string;
     operator: string;
@@ -9,7 +10,7 @@ interface AdvancedSearchResult {
         clicks: number;
         impressions: number;
         ctr: number;
-        position: number;
+        position?: number;
     }>;
     totalRows: number;
     dimensions: string[];
@@ -19,7 +20,10 @@ interface AdvancedSearchResult {
     };
     filtersApplied: Filter[];
 }
-export declare function advancedSearchAnalytics(days?: number, dimensions?: string[], filters?: Filter[], rowLimit?: number, orderBy?: string, orderDirection?: string, siteUrl?: string, searchType?: "web" | "image" | "video" | "news" | "discover" | "googleNews"): Promise<AdvancedSearchResult & {
+export declare function advancedSearchAnalytics(days?: number, dimensions?: string[], filters?: Filter[], rowLimit?: number, orderBy?: string, orderDirection?: string, searchType?: SearchType, filterLists?: DimensionFilterList[], scope?: Scope): Promise<AdvancedSearchResult & {
     searchType: string;
+    filterListsApplied: DimensionFilterList[];
+    scope: Scope;
+    note?: string;
 }>;
 export {};

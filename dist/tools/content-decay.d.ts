@@ -1,3 +1,4 @@
+import { fetchAllRows, fetchGenAiRows } from "../analytics.js";
 interface DecayingPage {
     page: string;
     period1Clicks: number;
@@ -8,6 +9,16 @@ interface DecayingPage {
     period2Position: number;
     period3Position: number;
     positionTrend: string;
+    aiShareOfImpressions?: {
+        period1: number;
+        period2: number;
+        period3: number;
+    };
+    aiTrend?: string;
 }
-export declare function contentDecay(): Promise<DecayingPage[]>;
+export interface ContentDecayDeps {
+    fetchAllRows: typeof fetchAllRows;
+    fetchGenAiRows: typeof fetchGenAiRows;
+}
+export declare function contentDecay(deps?: ContentDecayDeps): Promise<DecayingPage[]>;
 export {};
