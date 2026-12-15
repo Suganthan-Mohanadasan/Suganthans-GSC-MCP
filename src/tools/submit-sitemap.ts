@@ -1,5 +1,6 @@
 import { getSearchConsoleClient, getConfig, getAuthMode } from "../auth.js";
 import { getScopeTier } from "../oauth.js";
+import { assertNotPlatformProperty, isPlatformProperty } from "../platform.js";
 
 interface SitemapSubmitResult {
   siteUrl: string;
@@ -74,6 +75,16 @@ export async function submitSitemap(sitemapUrl?: string): Promise<SitemapSubmitR
 
   const client = await getSearchConsoleClient();
   const { siteUrl: configSiteUrl } = getConfig();
+  if (isPlatformProperty(configSiteUrl)) {
+    return {
+      siteUrl: configSiteUrl,
+      sitemapUrl: sitemapUrl || "",
+      success: false,
+      error:
+        "Sitemaps are not available for platform properties (YouTube, Instagram, TikTok, X). " +
+        "Pass a website property in site_url to submit a sitemap.",
+    };
+  }
   const candidates = sitemapPropertyCandidates(configSiteUrl);
 
   let firstError: any = null;
@@ -103,6 +114,7 @@ export async function submitSitemap(sitemapUrl?: string): Promise<SitemapSubmitR
 }
 
 export async function listSitemaps(): Promise<SitemapListResult> {
+  assertNotPlatformProperty("The sitemaps list");
   const client = await getSearchConsoleClient();
   const { siteUrl: configSiteUrl } = getConfig();
   const candidates = sitemapPropertyCandidates(configSiteUrl);

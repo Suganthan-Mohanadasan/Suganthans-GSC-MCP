@@ -1,3 +1,5 @@
+import { fetchAllRows } from "../analytics.js";
+import { noAiLine } from "../genai/attach.js";
 import { quickWins } from "./quick-wins.js";
 import { contentGaps } from "./content-gaps.js";
 import { cannibalizationCheck } from "./cannibalization-check.js";
@@ -28,7 +30,8 @@ export async function contentRecommendations(
   maxRecommendations: number = 10
 ): Promise<RecommendationResult> {
   const [wins, gaps, cannibalization] = await Promise.all([
-    quickWins(days, 50, 15),
+    // The recommendations read the queries and the opportunity only, so quick_wins runs without its AI line.
+    quickWins(days, 50, 15, { fetchAllRows, fetchGenAiRows: noAiLine }),
     contentGaps(90, 30, 20),
     cannibalizationCheck(days, 30),
   ]);

@@ -1,4 +1,6 @@
-import { fetchAllRows, getDateRange } from "../analytics.js";
+import { fetchAllRows, fetchGenAiRows, getDateRange } from "../analytics.js";
+import { aiCountsByPage } from "../genai/attach.js";
+import { pct } from "../genai/split.js";
 
 const EXPECTED_CTR = [0.285, 0.157, 0.110, 0.080, 0.072, 0.051, 0.040, 0.032, 0.028, 0.025];
 
@@ -17,19 +19,38 @@ interface CtrOpportunity {
   expectedCtr: number;
   ctrGap: number;
   potentialExtraClicks: number;
+  // v2.6: a title or description rewrite does nothing for an impression
+  // inside an AI answer, where neither is shown. These fields redo the sum
+  // on the impressions outside AI answers. Absent when Google has no AI data
+  // for the period (it starts on 2026-05-18).
+  aiShareOfImpressions?: number;
+  impressionsOutsideAi?: number;
+  ctrOutsideAi?: number;
+  potentialExtraClicksOutsideAi?: number;
+}
+
+export interface CtrOpportunitiesDeps {
+  fetchAllRows: typeof fetchAllRows;
+  fetchGenAiRows: typeof fetchGenAiRows;
 }
 
 export async function ctrOpportunities(
   days: number = 28,
-  minImpressions: number = 500
+  minImpressions: number = 500,
+  deps: CtrOpportunitiesDeps = { fetchAllRows, fetchGenAiRows }
 ): Promise<CtrOpportunity[]> {
   const { startDate, endDate } = getDateRange(days);
 
-  const rows = await fetchAllRows({
-    startDate,
-    endDate,
-    dimensions: ["page"],
-  });
+  const [rows, aiPull] = await Promise.all([
+    deps.fetchAllRows({
+      startDate,
+      endDate,
+      dimensions: ["page"],
+    }),
+    aiCountsByPage({ startDate, endDate }, deps.fetchGenAiRows),
+  ]);
+  // No rows at all means Google has no AI data for the property, and the list goes out as before.
+  const aiByPage = aiPull && aiPull.size > 0 ? aiPull : null;
 
   const opportunities: CtrOpportunity[] = [];
 
@@ -42,7 +63,7 @@ export async function ctrOpportunities(
 
     if (gap <= 0.01) continue; // CTR is at or above benchmark
 
-    opportunities.push({
+    const opportunity: CtrOpportunity = {
       page: row.keys[0],
       clicks: row.clicks,
       impressions: row.impressions,
@@ -51,9 +72,24 @@ export async function ctrOpportunities(
       expectedCtr: Math.round(expected * 10000) / 100,
       ctrGap: Math.round(gap * 10000) / 100,
       potentialExtraClicks: Math.round(row.impressions * gap),
-    });
+    };
+
+    if (aiByPage) {
+      const ai = aiByPage.get(row.keys[0]) || { clicks: 0, impressions: 0 };
+      const outsideImpressions = Math.max(0, row.impressions - ai.impressions);
+      const outsideClicks = Math.max(0, row.clicks - ai.clicks);
+      const outsideCtr = outsideImpressions > 0 ? outsideClicks / outsideImpressions : 0;
+      opportunity.aiShareOfImpressions = pct(ai.impressions, row.impressions);
+      opportunity.impressionsOutsideAi = outsideImpressions;
+      opportunity.ctrOutsideAi = Math.round(outsideCtr * 10000) / 100;
+      opportunity.potentialExtraClicksOutsideAi = Math.round(outsideImpressions * Math.max(0, expected - outsideCtr));
+    }
+
+    opportunities.push(opportunity);
   }
 
-  opportunities.sort((a, b) => b.potentialExtraClicks - a.potentialExtraClicks);
+  // With AI data the list is ranked on what a rewrite can actually reach.
+  const rank = (o: CtrOpportunity) => o.potentialExtraClicksOutsideAi ?? o.potentialExtraClicks;
+  opportunities.sort((a, b) => rank(b) - rank(a) || b.potentialExtraClicks - a.potentialExtraClicks);
   return opportunities.slice(0, 50);
 }

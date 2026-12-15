@@ -8,6 +8,7 @@ import {
   SearchAnalyticsRow,
   SearchType,
 } from "../analytics.js";
+import { knownIssueNotes } from "../genai/known-issues.js";
 
 type BrandedSearchType = Exclude<SearchType, "webMultimodal">;
 
@@ -188,6 +189,9 @@ export async function brandedVsNonBranded(
   notes.push(
     "Query lists omit anonymised queries, and page rows are aggregated by page, so neither list sums to the property totals above."
   );
+  // Google relabelled branded queries on 5 December 2026. Say so whenever
+  // the period, or the period and its comparison, reach both sides of it.
+  notes.push(...knownIssueNotes(priorPeriod ? [priorPeriod, period] : [period], ["branded"]));
 
   return {
     eligible: true,

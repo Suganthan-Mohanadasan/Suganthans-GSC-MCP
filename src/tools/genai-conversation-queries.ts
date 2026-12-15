@@ -1,4 +1,6 @@
-import { fetchAllRows, getDateRange } from "../analytics.js";
+import { fetchAllRows, getDateRange, clampToGenAiStart, GENAI_DATA_START } from "../analytics.js";
+import { aiCountsByPage } from "../genai/attach.js";
+import { pct } from "../genai/split.js";
 
 /**
  * genai_conversation_queries — surfaces AI-conversation exhaust hiding in the
@@ -114,6 +116,7 @@ const BUCKET_MEANING: Record<Bucket, string> = {
 const CANNOT_SEE = [
   "Anonymised (rare) queries are excluded by Google, so every number is a floor, not a total.",
   "AI Overviews and AI Mode cannot be told apart at query level; both fold into the web search type.",
+  "Which of these queries produced an AI answer. Google reports clicks and impressions inside AI answers per page (genai_pages) and gives no queries for them, so the two can be set side by side per page and never joined per query.",
   "Classification reads query shape, not certainty. A phrase like 'is it agent ready' can also be typed deliberately; treat single rows as evidence, not statistics.",
   "The operator behind tracker probes and agent harnesses is not identifiable from Search Console data alone.",
   "Impressions in probe and harness buckets are machine-generated views, not people.",
@@ -248,6 +251,56 @@ export async function genaiConversationQueries(
       .map(([month, m]) => ({ month, ...m }));
   }
 
+  // v2.6: Google now reports clicks and impressions from links inside AI
+  // answers per page (no queries). Joining that to the pages these fragments
+  // reach puts the two halves side by side: the queries Google will show on
+  // one side, the AI numbers it will show on the other. An extra; the result
+  // stands without it.
+  let aiAnswersOnLandingPages: unknown;
+  try {
+    const aiWindow = clampToGenAiStart({ startDate, endDate });
+    if (!aiWindow.empty) {
+      const window = { startDate: aiWindow.startDate, endDate: aiWindow.endDate };
+      const landing = new Map<string, { queries: number; impressions: number }>();
+      for (const b of ["artefact", "pivot", "conversational"] as Bucket[]) {
+        for (const row of buckets[b]) {
+          const main = row.top_pages[0];
+          if (!main) continue;
+          const seen = landing.get(main.page) || { queries: 0, impressions: 0 };
+          landing.set(main.page, { queries: seen.queries + 1, impressions: seen.impressions + row.impressions });
+        }
+      }
+      // The page pull is only worth making when there is AI data to set beside it.
+      const aiByPage = landing.size > 0 ? await aiCountsByPage(window) : null;
+      if (aiByPage && aiByPage.size > 0) {
+        const pageRows = await fetchAllRows({ ...window, dimensions: ["page"], type: "web" });
+        const pageImpressions = new Map(pageRows.map((r) => [r.keys[0], r.impressions]));
+        aiAnswersOnLandingPages = {
+          ai_window: window,
+          note:
+            `Conversation counts cover the whole period above. AI numbers cover ${window.startDate} to ${window.endDate}, because Google's AI data starts on ${GENAI_DATA_START}. ` +
+            "Counts the reply, pivot and conversational buckets only, by each query's main landing page.",
+          rows: [...landing.entries()]
+            .sort((a, b) => b[1].impressions - a[1].impressions)
+            .slice(0, 15)
+            .map(([page, l]) => {
+              const ai = aiByPage.get(page) || { clicks: 0, impressions: 0 };
+              return {
+                page,
+                conversation_queries: l.queries,
+                conversation_impressions: l.impressions,
+                ai_impressions: ai.impressions,
+                ai_clicks: ai.clicks,
+                ai_share_of_page_impressions_pct: pct(ai.impressions, pageImpressions.get(page) || 0),
+              };
+            }),
+        };
+      }
+    }
+  } catch {
+    // Leave it out.
+  }
+
   return {
     period: { startDate, endDate },
     summary,
@@ -265,6 +318,7 @@ export async function genaiConversationQueries(
       ])
     ),
     artefact_timeline_monthly: timeline,
+    ai_answers_on_landing_pages: aiAnswersOnLandingPages,
     what_this_cannot_see: CANNOT_SEE,
   };
 }

@@ -4,8 +4,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-import { GUARDRAIL_SUFFIX, VISUAL_SUFFIX, POSITION_CAVEAT, withMeta } from "./guardrails.js";
-import { withSiteUrl } from "./auth.js";
+import { DEFAULT_META_NOTE, GUARDRAIL_SUFFIX, VISUAL_SUFFIX, POSITION_CAVEAT, withMeta } from "./guardrails.js";
+import { currentSiteUrl, withSiteUrl } from "./auth.js";
+import { daysAgo, getDateRange, getPriorDateRange } from "./analytics.js";
+import { knownIssueNotes } from "./genai/known-issues.js";
+import { explainPropertyError } from "./platform.js";
+import { VERSION } from "./version.js";
 import { quickWins } from "./tools/quick-wins.js";
 import { ctrOpportunities } from "./tools/ctr-opportunities.js";
 import { trafficDrops } from "./tools/traffic-drops.js";
@@ -32,9 +36,10 @@ import { imagePagesOverview } from "./tools/image-pages-overview.js";
 import { imageKeywordTrends } from "./tools/image-keyword-trends.js";
 import { imageImpressionsNoClicks } from "./tools/image-impressions-no-clicks.js";
 import { imageContentDecay } from "./tools/image-content-decay.js";
-// v2.4 generative AI tools — the Generative AI report has no API, but AI Mode
-// conversation exhaust leaks into the regular query dimension. See the tool
-// file for the mechanism and sources.
+// v2.4 generative AI tools: AI Mode conversation exhaust leaks into the
+// regular query dimension. See the tool file for the mechanism and sources.
+// (The Generative AI report had no API when this was written. It has had one
+// since 9 December 2026; the v2.6 tools further down use it.)
 import { genaiConversationQueries } from "./tools/genai-conversation-queries.js";
 // v2.5: the bridge from "which pages fail in image search" to "why". Fetches
 // the user's own pages and audits the on-page image factors.
@@ -43,6 +48,13 @@ import { imagePageAudit } from "./tools/image-page-audit.js";
 // multimodal search (type=webMultimodal) and multi-value filter lists.
 import { brandedVsNonBranded } from "./tools/branded-vs-non-branded.js";
 import { multimodalSearchOverview } from "./tools/multimodal-search-overview.js";
+// v2.6: the generative AI scope (scope=generativeAi, in the API since
+// 9 December 2026) and platform properties (YouTube, Instagram, TikTok, X).
+import { genaiOverview } from "./tools/genai-overview.js";
+import { genaiPages } from "./tools/genai-pages.js";
+import { clickLossBreakdown } from "./tools/click-loss-breakdown.js";
+import { genaiChanges } from "./tools/genai-changes.js";
+import { listProperties } from "./tools/list-properties.js";
 
 const filterListsSchema = z
   .array(
@@ -57,37 +69,57 @@ const filterListsSchema = z
 
 const server = new McpServer({
   name: "gsc-mcp",
-  version: "2.5.1",
+  version: VERSION,
 });
 
 // Every tool that queries a property takes an optional `site_url`. The wrapper
 // adds it to the schema and runs the handler inside withSiteUrl(), so
 // getConfig() returns it for the whole call. Excluded: tools with no property
 // in play: the Indexing API (URL-based), image_page_audit (fetches pages
-// directly) and multi_site_dashboard (takes site_urls).
+// directly), multi_site_dashboard (takes site_urls) and list_properties
+// (lists them all).
 const SITE_URL_PARAM = z
   .string()
   .optional()
   .describe(
-    "GSC property for this call, e.g. sc-domain:example.com or https://www.example.com/. " +
+    "GSC property for this call, e.g. sc-domain:example.com, https://www.example.com/ or a platform property such as " +
+    "sc-creator-profile:youtube.com/channel/... (list_properties shows the exact values). " +
     "Omit to use the default property (GSC_SITE_URL). Your credentials must have access to it."
   );
-const NO_PROPERTY_TOOLS = new Set(["multi_site_dashboard", "submit_url", "submit_batch", "image_page_audit"]);
+const NO_PROPERTY_TOOLS = new Set(["multi_site_dashboard", "submit_url", "submit_batch", "image_page_audit", "list_properties"]);
 
 const registerTool = server.tool.bind(server);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (server as { tool: unknown }).tool = (name: string, description: string, schema: any, handler: any) => {
   if (NO_PROPERTY_TOOLS.has(name)) return registerTool(name, description, schema, handler);
   const wrapped = (args: { site_url?: string }, extra: unknown) =>
-    withSiteUrl(args?.site_url, () => handler(args, extra));
+    withSiteUrl(args?.site_url, async () => {
+      try {
+        return await handler(args, extra);
+      } catch (err) {
+        // An unverified platform property answers 403; say so in plain words.
+        throw explainPropertyError(err, currentSiteUrl());
+      }
+    });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return registerTool(name, description, { ...schema, site_url: SITE_URL_PARAM }, wrapped as any);
 };
 
+/**
+ * The provenance note for an older tool whose result carries an AI line. It
+ * is the standard note, plus Google's own dated data problems when one falls
+ * inside the periods the tool compared, so a logging error on Google's side
+ * is not read as real movement.
+ */
+function noteForAiLine(hasAiLine: boolean, ranges: Array<{ startDate: string; endDate: string }>): string {
+  const issues = hasAiLine ? knownIssueNotes(ranges, ["ai_search"]) : [];
+  return issues.length ? `${DEFAULT_META_NOTE} Known issue in Google's AI data for this period: ${issues.join(" ")}` : DEFAULT_META_NOTE;
+}
+
 // 1. Quick Wins
 server.tool(
   "quick_wins",
-  "Find keywords you're almost ranking for that could be pushed to page one. Returns queries at positions 4-15 with high impressions, sorted by traffic opportunity." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Find keywords you're almost ranking for that could be pushed to page one. Returns queries at positions 4-15 with high impressions, sorted by traffic opportunity. Each row also names the page that gets most of the query's impressions and the share of that page's impressions that were inside AI answers (topPageAiShareOfImpressions, a percentage). Google gives no AI figure per query, so that is context about the page and the opportunity number does not use it." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {
     days: z.number().default(28).describe("Number of days to analyse"),
     min_impressions: z.number().default(100).describe("Minimum impressions threshold"),
@@ -95,7 +127,8 @@ server.tool(
   },
   async ({ days, min_impressions, max_position }) => {
     const results = await quickWins(days, min_impressions, max_position);
-    const wrapped = withMeta(results, "quick_wins", { days, min_impressions, max_position });
+    const note = noteForAiLine(results.some((r) => r.topPageAiShareOfImpressions !== undefined), [getDateRange(days)]);
+    const wrapped = withMeta(results, "quick_wins", { days, min_impressions, max_position }, undefined, note);
     return {
       content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
     };
@@ -105,14 +138,15 @@ server.tool(
 // 2. CTR Opportunities
 server.tool(
   "ctr_opportunities",
-  "Find pages with high impressions but CTR significantly below expected for their position. These are title/meta description optimisation candidates." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Find pages with high impressions but CTR significantly below expected for their position. These are title/meta description optimisation candidates. A title or description is not shown inside an AI answer, so each row also gives the page's share of impressions inside AI answers and the potential recomputed on the impressions outside them (potentialExtraClicksOutsideAi). The list is ranked on that number whenever Google has AI data for the period." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {
     days: z.number().default(28).describe("Number of days to analyse"),
     min_impressions: z.number().default(500).describe("Minimum impressions threshold"),
   },
   async ({ days, min_impressions }) => {
     const results = await ctrOpportunities(days, min_impressions);
-    const wrapped = withMeta(results, "ctr_opportunities", { days, min_impressions });
+    const note = noteForAiLine(results.some((r) => r.aiShareOfImpressions !== undefined), [getDateRange(days)]);
+    const wrapped = withMeta(results, "ctr_opportunities", { days, min_impressions }, undefined, note);
     return {
       content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
     };
@@ -122,13 +156,14 @@ server.tool(
 // 3. Traffic Drops
 server.tool(
   "traffic_drops",
-  "Find pages that lost the most traffic recently. Compares current period vs prior period and diagnoses whether each drop is a ranking loss, CTR collapse, or demand decline." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Find pages that lost the most traffic recently. Compares current period vs prior period and diagnoses whether each drop is a ranking loss, CTR collapse, demand decline, or a change in how much of the page's visibility is inside AI answers. aiAnswers on each row gives the share of impressions inside AI answers in both periods and how many of the lost clicks moved with it; click_loss_breakdown has the full split. Google counts an AI answer only when it links to the page, so a CTR collapse or an impression decline with a steady AI share can still be AI answers that leave the page out." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {
     days: z.number().default(28).describe("Number of days per period to compare"),
   },
   async ({ days }) => {
     const results = await trafficDrops(days);
-    const wrapped = withMeta(results, "traffic_drops", { days });
+    const note = noteForAiLine(results.some((r) => r.aiAnswers !== undefined), [getPriorDateRange(days), getDateRange(days)]);
+    const wrapped = withMeta(results, "traffic_drops", { days }, undefined, note);
     return {
       content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
     };
@@ -172,7 +207,7 @@ server.tool(
 // 6. Inspect URL
 server.tool(
   "inspect_url",
-  "Check if a URL is indexed and why or why not. Returns indexing status, last crawl date, canonical info, robots/noindex issues, and mobile usability in one answer." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX,
+  "Check if a URL is indexed and why or why not. Returns indexing status, last crawl date, canonical info, robots/noindex issues, and mobile usability in one answer. Websites only: Google has no URL Inspection for platform properties." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX,
   {
     url: z.string().describe("The full URL to inspect"),
   },
@@ -205,11 +240,13 @@ server.tool(
 // 8. Content Decay
 server.tool(
   "content_decay",
-  "Find pages that are slowly dying with consistent traffic decline over three consecutive 30-day periods. One bad month is noise; three consecutive bad months is a problem." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Find pages that are slowly dying with consistent traffic decline over three consecutive 30-day periods. One bad month is noise; three consecutive bad months is a problem. Each page also shows the share of its impressions that were inside AI answers in each period, and whether that share is rising." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {},
   async () => {
     const results = await contentDecay();
-    const wrapped = withMeta(results, "content_decay", {});
+    // content_decay compares three periods of 30 days, the most recent ending yesterday.
+    const note = noteForAiLine(results.some((r) => r.aiShareOfImpressions !== undefined), [{ startDate: daysAgo(90), endDate: daysAgo(1) }]);
+    const wrapped = withMeta(results, "content_decay", {}, undefined, note);
     return {
       content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
     };
@@ -273,10 +310,10 @@ server.tool(
 // 12. Advanced Search Analytics
 server.tool(
   "advanced_search_analytics",
-  "Run a custom search analytics query with flexible dimensions and filters. Supports country, device, query, page, searchAppearance and brandedClassification, multi-country / multi-device filter lists, and search type (web/image/video/news/discover/googleNews/webMultimodal). Google rejects some combinations: brandedClassification cannot be combined with a query filter, and webMultimodal cannot be grouped or filtered by query or brandedClassification. For power users who need specific data cuts." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Run a custom search analytics query with flexible dimensions and filters. Supports country, device, query, page, searchAppearance and brandedClassification, multi-country / multi-device filter lists, search type (web/image/video/news/discover/googleNews/webMultimodal) and scope (overall, or generativeAi for links shown inside AI Overviews and AI Mode). Google rejects some combinations: brandedClassification cannot be combined with a query filter, webMultimodal cannot be grouped or filtered by query or brandedClassification, and scope generativeAi works with web, webMultimodal and discover only, has no query, searchAppearance or brandedClassification breakdown, and returns no position. For power users who need specific data cuts." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {
     days: z.number().default(28).describe("Number of days to analyse"),
-    dimensions: z.array(z.string()).default(["query"]).describe("Dimensions to group by: query, page, country, device, date, searchAppearance, brandedClassification (BRANDED / NON_BRANDED, data from 2026-02-21, eligible top-level properties only)"),
+    dimensions: z.array(z.string()).optional().describe("Dimensions to group by: query, page, country, device, date, hour (about the last ten days only), searchAppearance, brandedClassification (BRANDED / NON_BRANDED, data from 2026-02-21, eligible top-level properties only). Defaults to query, or to page when scope is generativeAi, which has no queries"),
     filters: z.array(z.object({
       dimension: z.string().describe("Dimension to filter: query, page, country, device, searchAppearance, brandedClassification (equals BRANDED or NON_BRANDED only)"),
       operator: z.string().describe("Operator: contains, notContains, equals, notEquals, includingRegex, excludingRegex"),
@@ -287,10 +324,12 @@ server.tool(
     order_direction: z.string().default("descending").describe("Sort direction: ascending, descending"),
     search_type: z.enum(["web", "image", "video", "news", "discover", "googleNews", "webMultimodal"]).optional().describe("Filter by GSC search surface. Defaults to web. Use 'image' for Google Images, 'webMultimodal' for Google Lens, Circle to Search and image uploads."),
     filter_lists: filterListsSchema,
+    scope: z.enum(["overall", "generativeAi"]).default("overall").describe("overall (default) is everything, AI answers included. generativeAi returns only clicks and impressions from links shown inside AI Overviews and AI Mode, a subset of overall, from 2026-05-18. With generativeAi use dimensions date, page, country, device or hour."),
   },
-  async ({ days, dimensions, filters, row_limit, order_by, order_direction, search_type, filter_lists }) => {
-    const results = await advancedSearchAnalytics(days, dimensions, filters, row_limit, order_by, order_direction, search_type, filter_lists);
-    const wrapped = withMeta(results, "advanced_search_analytics", { days, dimensions, filters, filter_lists, row_limit, order_by, search_type });
+  async ({ days, dimensions: asked, filters, row_limit, order_by, order_direction, search_type, filter_lists, scope }) => {
+    const dimensions = asked ?? (scope === "generativeAi" ? ["page"] : ["query"]);
+    const results = await advancedSearchAnalytics(days, dimensions, filters, row_limit, order_by, order_direction, search_type, filter_lists, scope);
+    const wrapped = withMeta(results, "advanced_search_analytics", { days, dimensions, filters, filter_lists, row_limit, order_by, search_type, scope });
     return {
       content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
     };
@@ -353,14 +392,15 @@ server.tool(
 // 16. Multi-Site Dashboard
 server.tool(
   "multi_site_dashboard",
-  "Health check across multiple GSC properties in one view. Shows clicks, impressions, CTR, and position for each site with period comparison and health status. Agency essential." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Health check across multiple GSC properties in one view. Shows clicks, impressions, CTR, and position for each site with period comparison and health status, plus the clicks and impressions that came through AI answers and their share of the total. Works for websites and platform properties (YouTube, Instagram, TikTok, X accounts), which are labelled with platform and handle. Agency essential." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {
     site_urls: z.array(z.string()).optional().describe("Array of GSC property URLs. Falls back to GSC_SITE_URLS env var."),
     days: z.number().default(28).describe("Number of days per period"),
   },
   async ({ site_urls, days }) => {
     const results = await multiSiteDashboard(site_urls, days);
-    const wrapped = withMeta(results, "multi_site_dashboard", { site_urls, days });
+    const note = noteForAiLine(results.sites.some((s) => s.aiAnswers !== undefined), [getDateRange(days)]);
+    const wrapped = withMeta(results, "multi_site_dashboard", { site_urls, days }, undefined, note);
     return {
       content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
     };
@@ -417,7 +457,7 @@ server.tool(
 // 20. List Sitemaps
 server.tool(
   "list_sitemaps",
-  "List all sitemaps submitted for the site, with status, errors, warnings, and indexed page counts." + GUARDRAIL_SUFFIX,
+  "List all sitemaps submitted for the site, with status, errors, warnings, and indexed page counts. Websites only." + GUARDRAIL_SUFFIX,
   {},
   async () => {
     const results = await listSitemaps();
@@ -568,7 +608,7 @@ server.tool(
 // 28. Generative AI Conversation Queries
 server.tool(
   "genai_conversation_queries",
-  "Surface AI-conversation exhaust hiding in your regular query data: bare replies to Google's AI ('yes', 'go on'), 'what about X' pivot follow-ups, conversational questions, AI-visibility tracker probes, and full agent prompts logged as queries. Google counts every AI Mode follow-up as a new query and folds AI Mode/AI Overviews into the web search type, so these fragments carry real impressions, positions and clicks. The dedicated Generative AI report has no query dimension; this is the only query-level AI evidence available anywhere. Classifies every match into seven buckets with landing pages, plus a monthly timeline showing when reply-artefacts first appeared on your site. Treat probe and harness buckets as machine traffic, not demand." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  "Surface AI-conversation exhaust hiding in your regular query data: bare replies to Google's AI ('yes', 'go on'), 'what about X' pivot follow-ups, conversational questions, AI-visibility tracker probes, and full agent prompts logged as queries. Google counts every AI Mode follow-up as a new query and folds AI Mode/AI Overviews into the web search type, so these fragments carry real impressions, positions and clicks. Google's generative AI data has no query dimension; this is the only query-level AI evidence available anywhere. Classifies every match into seven buckets with landing pages, plus a monthly timeline showing when reply-artefacts first appeared on your site, and sets the pages these fragments reach beside Google's AI clicks and impressions for those pages. Treat probe and harness buckets as machine traffic, not demand." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
   {
     days: z.number().default(480).describe("Days to analyse (default 480, the full 16 months GSC retains)"),
     min_impressions: z.number().default(1).describe("Minimum impressions for a query to be listed (single-impression rows are evidence, not noise, so the default keeps them)"),
@@ -647,6 +687,119 @@ server.tool(
   }
 );
 
+// The v2.6 tools read Google's generative AI scope and subtract it from the
+// overall numbers, so their provenance note says which numbers are which.
+const GENAI_META_NOTE =
+  "Clicks and impressions come directly from the Google Search Console API. Numbers inside AI answers use Google's generative AI scope " +
+  "(AI Overviews and AI Mode together). Numbers outside AI answers are the overall number minus the AI number. Shares, click rates and " +
+  "breakdown lines are arithmetic on those counts, not estimates. Google counts an AI answer only when it links to the property. An AI answer " +
+  "that leaves the property out is a normal appearance in these numbers when it appeared above the property's result, and no appearance at all when " +
+  "the property was not shown. So never report that a change was not caused by AI answers, only how much of it moved with the share inside them. " +
+  "Base your analysis only on this data. Do not invent or assume additional context.";
+const GENAI_META_SOURCE = "Google Search Console API (live data, overall and generativeAi scope)";
+
+// 32. Generative AI Overview
+server.tool(
+  "genai_overview",
+  "How much of your Google traffic comes through AI answers. Splits web search clicks and impressions into links shown inside AI Overviews and AI Mode and everything else, with the trend by week or month, devices, countries, markets where AI answers switched on or off, and one line each for Discover and multimodal search. Uses Google's generative AI scope: data from 2026-05-18, AI Overviews and AI Mode reported together, no queries and no position." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX,
+  {
+    days: z.number().default(90).describe("Number of days to analyse, ending yesterday. Generative AI data starts on 2026-05-18"),
+    granularity: z.enum(["auto", "week", "month"]).default("auto").describe("Trend buckets. auto uses weeks up to 120 days and months beyond"),
+    country_limit: z.number().default(15).describe("How many countries to return, largest first"),
+  },
+  async ({ days, granularity, country_limit }) => {
+    const results = await genaiOverview(days, granularity, country_limit);
+    const wrapped = withMeta(results, "genai_overview", { days, granularity, country_limit }, GENAI_META_SOURCE, GENAI_META_NOTE);
+    return {
+      content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
+    };
+  }
+);
+
+// 33. Generative AI Pages
+server.tool(
+  "genai_pages",
+  "Which pages win or lose when they show up in AI answers. For each page: clicks, impressions and click rate from links inside AI Overviews and AI Mode beside everything else the page earned, the share of its clicks that came through AI answers, and a verdict (earns from AI, loses when AI shows it, shown and never clicked, hardly clicked anywhere, about the same, too little data, not in AI answers) with what to do about it. For the pages with the most AI impressions it also reports how many of those impressions must sit on searches whose query Google hides." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX + POSITION_CAVEAT,
+  {
+    days: z.number().default(90).describe("Number of days to analyse, ending yesterday. Generative AI data starts on 2026-05-18"),
+    min_impressions: z.number().default(500).describe("Minimum total impressions for a page to be listed"),
+    row_limit: z.number().default(50).describe("Maximum pages to return"),
+    sort_by: z.enum(["ai_impressions", "ai_clicks", "ai_share_of_impressions", "ai_share_of_clicks", "clicks"]).default("ai_impressions").describe("Sort field, largest first"),
+    hidden_query_check: z.number().default(10).describe("For this many pages (those with the most AI impressions) pull the page's visible queries to work out the hidden query minimum. One extra API call per page; 0 turns it off"),
+  },
+  async ({ days, min_impressions, row_limit, sort_by, hidden_query_check }) => {
+    const results = await genaiPages(days, min_impressions, row_limit, sort_by, hidden_query_check);
+    const wrapped = withMeta(results, "genai_pages", { days, min_impressions, row_limit, sort_by, hidden_query_check }, GENAI_META_SOURCE, GENAI_META_NOTE);
+    return {
+      content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
+    };
+  }
+);
+
+// 34. Click Loss Breakdown
+server.tool(
+  "click_loss_breakdown",
+  "My clicks fell (or rose). How much of that moved with AI answers? Compares two periods and splits the change in clicks into four lines that add up exactly: appearing in more or fewer searches, more or fewer of those appearances being inside AI answers, the click rate outside AI answers, and the click rate inside them. Gives a verdict for the property and for each page that lost the most, or for one page. Google counts an AI answer only when it links to you, so an AI answer that leaves you out is counted in the other lines (a lower click rate outside AI answers, or fewer appearances): the split shows what moved with your links inside AI answers and cannot rule AI answers out. Defaults to the last 28 days against the 28 before; pass dates to compare any two periods on or after 2026-05-18, for example one month against the month before." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX,
+  {
+    days: z.number().default(28).describe("Length of each period when no dates are given: the last N days against the N before"),
+    start_date: z.string().optional().describe("Start of the main (later) period, YYYY-MM-DD. Give with end_date"),
+    end_date: z.string().optional().describe("End of the main (later) period, YYYY-MM-DD"),
+    compare_start_date: z.string().optional().describe("Start of the comparison (earlier) period, YYYY-MM-DD. Omit both compare dates to use the same length of time immediately before the main period"),
+    compare_end_date: z.string().optional().describe("End of the comparison (earlier) period, YYYY-MM-DD"),
+    page: z.string().optional().describe("Break down one page only. The full URL exactly as Search Console shows it"),
+    top_pages: z.number().default(10).describe("How many pages to list, biggest click loss first"),
+    include_gains: z.boolean().default(false).describe("Also list the pages that gained the most clicks"),
+  },
+  async ({ days, start_date, end_date, compare_start_date, compare_end_date, page, top_pages, include_gains }) => {
+    const results = await clickLossBreakdown({
+      days,
+      startDate: start_date,
+      endDate: end_date,
+      compareStartDate: compare_start_date,
+      compareEndDate: compare_end_date,
+      page,
+      topPages: top_pages,
+      includeGains: include_gains,
+    });
+    const wrapped = withMeta(results, "click_loss_breakdown", { days, start_date, end_date, compare_start_date, compare_end_date, page, top_pages, include_gains }, GENAI_META_SOURCE, GENAI_META_NOTE);
+    return {
+      content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
+    };
+  }
+);
+
+// 35. Generative AI Changes
+server.tool(
+  "genai_changes",
+  "What changed in AI answers between this period and the one before it: pages that entered AI Overviews and AI Mode, left them, at least doubled or at least halved their impressions there, and countries where AI answers switched on or off for the property." + GUARDRAIL_SUFFIX + VISUAL_SUFFIX,
+  {
+    days: z.number().default(28).describe("Length of each period: the last N days against the N before"),
+    min_impressions: z.number().default(20).describe("Minimum impressions inside AI answers for a page to count as entered, left, doubled or halved"),
+    row_limit: z.number().default(25).describe("Maximum pages per list"),
+  },
+  async ({ days, min_impressions, row_limit }) => {
+    const results = await genaiChanges(days, min_impressions, row_limit);
+    const wrapped = withMeta(results, "genai_changes", { days, min_impressions, row_limit }, GENAI_META_SOURCE, GENAI_META_NOTE);
+    return {
+      content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
+    };
+  }
+);
+
+// 36. List Properties
+server.tool(
+  "list_properties",
+  "List every Search Console property these credentials can see: websites (domain and URL prefix properties) and platform properties (YouTube, Instagram, TikTok and X accounts), with the platform, handle, permission level and whether it can be queried. Use it to find the site_url to pass to any other tool." + GUARDRAIL_SUFFIX,
+  {},
+  async () => {
+    const results = await listProperties();
+    const wrapped = withMeta(results, "list_properties", {});
+    return {
+      content: [{ type: "text", text: JSON.stringify(wrapped, null, 2) }],
+    };
+  }
+);
+
 async function main() {
   const cmd = process.argv[2];
   if (cmd === "setup") {
@@ -655,13 +808,13 @@ async function main() {
     process.exit(code);
   }
   if (cmd === "--version" || cmd === "-v") {
-    console.log("2.5.1");
+    console.log(VERSION);
     process.exit(0);
   }
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("GSC MCP server v2.5.1 running on stdio");
+  console.error(`GSC MCP server v${VERSION} running on stdio`);
 }
 
 main().catch((error) => {

@@ -23,6 +23,7 @@ import {
   ScopeTier,
 } from "./oauth.js";
 import { embeddedClientAvailable } from "./embedded-client.js";
+import { pickerRank, platformName } from "./platform.js";
 
 interface SetupOptions {
   client: "desktop" | "code" | "both" | "print" | null;
@@ -343,7 +344,10 @@ export async function runSetup(argv: string[]): Promise<number> {
 
       const sc = google.searchconsole({ version: "v1", auth });
       const res = await sc.sites.list({});
-      const sites = (res.data.siteEntry || []).filter((s) => s.siteUrl);
+      // Platform accounts are in this list since December 2026. Keep a verified website as the first, default choice.
+      const sites = (res.data.siteEntry || [])
+        .filter((s) => s.siteUrl)
+        .sort((a, b) => pickerRank(a.siteUrl!, a.permissionLevel) - pickerRank(b.siteUrl!, b.permissionLevel));
       console.log(`\nConnected. Your Google account has ${sites.length} Search Console propert${sites.length === 1 ? "y" : "ies"}.`);
 
       if (!siteUrl) {
@@ -358,7 +362,12 @@ export async function runSetup(argv: string[]): Promise<number> {
           siteUrl = sites[0].siteUrl!;
           console.log(`Default property: ${siteUrl}`);
         } else {
-          sites.forEach((s, i) => console.log(`  [${i + 1}] ${s.siteUrl}  (${s.permissionLevel})`));
+          sites.forEach((s, i) => {
+            // Platform properties (YouTube, Instagram, TikTok, X) read better with the account named.
+            const p = (s as { platformProperty?: { platform?: string; handle?: string } }).platformProperty;
+            const account = p ? `${platformName(p.platform) || "Platform"}${p.handle ? ` @${p.handle}` : ""}, ` : "";
+            console.log(`  [${i + 1}] ${s.siteUrl}  (${account}${s.permissionLevel})`);
+          });
           const pick = await prompter.ask(`Default property [1-${sites.length}]: `, "1");
           const idx = Math.min(Math.max(parseInt(pick, 10) || 1, 1), sites.length) - 1;
           siteUrl = sites[idx].siteUrl!;

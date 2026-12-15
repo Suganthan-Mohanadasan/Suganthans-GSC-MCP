@@ -1,4 +1,4 @@
-import { fetchAllRows } from "../analytics.js";
+import { daysAgo, fetchAllRows } from "../analytics.js";
 
 interface DecayingImagePage {
   page: string;
@@ -15,10 +15,6 @@ interface DecayingImagePage {
   positionTrend: string;
 }
 
-function formatDate(date: Date): string {
-  return date.toISOString().split("T")[0];
-}
-
 /**
  * Image-search version of content-decay. Three 30-day windows running
  * back from yesterday. Pages with a consistent decline across all three
@@ -30,42 +26,24 @@ function formatDate(date: Date): string {
 export async function imageContentDecay(
   minPeriod3Clicks: number = 5
 ): Promise<DecayingImagePage[]> {
-  const now = new Date();
-  now.setDate(now.getDate() - 1);
-
-  // Period 1: 0-30 days ago (most recent)
-  const p1End = new Date(now);
-  const p1Start = new Date(now);
-  p1Start.setDate(p1Start.getDate() - 29);
-
-  // Period 2: 31-60 days ago
-  const p2End = new Date(p1Start);
-  p2End.setDate(p2End.getDate() - 1);
-  const p2Start = new Date(p2End);
-  p2Start.setDate(p2Start.getDate() - 29);
-
-  // Period 3: 61-90 days ago (oldest)
-  const p3End = new Date(p2Start);
-  p3End.setDate(p3End.getDate() - 1);
-  const p3Start = new Date(p3End);
-  p3Start.setDate(p3Start.getDate() - 29);
+  // Three periods of 30 days. The most recent ends yesterday.
+  const range1 = { startDate: daysAgo(30), endDate: daysAgo(1) };
+  const range2 = { startDate: daysAgo(60), endDate: daysAgo(31) };
+  const range3 = { startDate: daysAgo(90), endDate: daysAgo(61) };
 
   const [rows1, rows2, rows3] = await Promise.all([
     fetchAllRows({
-      startDate: formatDate(p1Start),
-      endDate: formatDate(p1End),
+      ...range1,
       dimensions: ["page"],
       type: "image",
     }),
     fetchAllRows({
-      startDate: formatDate(p2Start),
-      endDate: formatDate(p2End),
+      ...range2,
       dimensions: ["page"],
       type: "image",
     }),
     fetchAllRows({
-      startDate: formatDate(p3Start),
-      endDate: formatDate(p3End),
+      ...range3,
       dimensions: ["page"],
       type: "image",
     }),

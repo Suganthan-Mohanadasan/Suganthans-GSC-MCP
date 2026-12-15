@@ -23,12 +23,15 @@ export const POSITION_CAVEAT =
  * Wraps tool results with a _meta provenance field so Claude
  * knows the data source and is anchored to the actual numbers.
  */
+export const DEFAULT_META_NOTE =
+  "All numbers in this response come directly from the Google Search Console API. They are exact values, not estimates. Base your analysis only on this data. Do not invent or assume additional context.";
+
 export function withMeta(
   data: unknown,
   toolName: string,
   params: Record<string, unknown>,
   source: string = "Google Search Console API (live data)",
-  note: string = "All numbers in this response come directly from the Google Search Console API. They are exact values, not estimates. Base your analysis only on this data. Do not invent or assume additional context."
+  note: string = DEFAULT_META_NOTE
 ): {
   _meta: {
     source: string;
