@@ -113,6 +113,10 @@ Useful flags: `--client desktop|code|both|print`, `--scopes readonly|full`, `--s
 
 Prefer no terminal at all? Download the `.mcpb` bundle from the [releases page](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/releases) and double click it. Claude Desktop installs the server with a small settings screen.
 
+### Updating
+
+If your config runs the server through `npx`, restart Claude and it picks up the latest version. If you installed the `.mcpb` bundle, install the new one from the [releases page](https://github.com/Suganthan-Mohanadasan/Suganthans-GSC-MCP/releases) the same way. On a git checkout, run `git pull`; the built files are in the repo.
+
 ### Option A: OAuth (manual)
 
 1. Create a Google Cloud project and enable the **Search Console API**
@@ -181,7 +185,7 @@ For multiple properties, add `GSC_SITE_URLS`:
 }
 ```
 
-You can also point a single call at any property your credentials can see without touching the config: every tool that queries a property takes an optional `site_url` parameter, `quick_wins` and `inspect_url` included. Only `submit_url` and `submit_batch` (the Indexing API is URL-based), `image_page_audit` (fetches pages directly) and `multi_site_dashboard` (takes `site_urls`) go without it. Each result names the property it ran against in `_meta.site_url`. "Which pages get image impressions but no clicks on sc-domain:secondsite.com?" just works.
+You can also point a single call at any property your credentials can see without touching the config: every tool that queries a property takes an optional `site_url` parameter, `quick_wins` and `inspect_url` included. Only `submit_url` and `submit_batch` (the Indexing API is URL-based), `image_page_audit` (fetches pages directly), `multi_site_dashboard` (takes `site_urls`) and `list_properties` (lists them all) go without it. Each result names the property it ran against in `_meta.site_url`. "Which pages get image impressions but no clicks on sc-domain:secondsite.com?" just works.
 
 ### Platform properties (v2.6)
 
