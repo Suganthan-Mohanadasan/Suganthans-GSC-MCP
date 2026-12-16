@@ -11,7 +11,7 @@ interface BucketRow {
         impressions: number;
     }>;
 }
-export declare function genaiConversationQueries(days?: number, minImpressions?: number, maxRowsPerBucket?: number, includeTimeline?: boolean, siteUrl?: string): Promise<{
+export declare function genaiConversationQueries(days?: number, minImpressions?: number, maxRowsPerBucket?: number, includeTimeline?: boolean): Promise<{
     period: {
         startDate: string;
         endDate: string;
@@ -36,6 +36,7 @@ export declare function genaiConversationQueries(days?: number, minImpressions?:
         impressions: number;
         clicks: number;
     }[] | undefined;
+    ai_answers_on_landing_pages: unknown;
     what_this_cannot_see: string[];
 }>;
 export {};

@@ -1,4 +1,5 @@
 import { getSearchConsoleClient, getConfig } from "./auth.js";
+import { assertNotPlatformProperty } from "./platform.js";
 
 export interface InspectionResult {
   indexed: boolean;
@@ -17,6 +18,7 @@ export interface InspectionResult {
 }
 
 export async function inspectUrl(url: string): Promise<InspectionResult> {
+  assertNotPlatformProperty("URL Inspection");
   const client = await getSearchConsoleClient();
   const { siteUrl } = getConfig();
 

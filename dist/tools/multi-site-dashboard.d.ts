@@ -1,5 +1,13 @@
+import { PropertyEntry } from "./list-properties.js";
 interface SiteHealth {
     siteUrl: string;
+    property?: Pick<PropertyEntry, "type" | "platform" | "handle" | "label">;
+    aiAnswers?: {
+        clicks: number;
+        impressions: number;
+        shareOfClicks: number;
+        shareOfImpressions: number;
+    };
     current: {
         clicks: number;
         impressions: number;

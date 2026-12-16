@@ -14,10 +14,12 @@ export declare const POSITION_CAVEAT = " POSITION: position is an impression-wei
  * Wraps tool results with a _meta provenance field so Claude
  * knows the data source and is anchored to the actual numbers.
  */
+export declare const DEFAULT_META_NOTE = "All numbers in this response come directly from the Google Search Console API. They are exact values, not estimates. Base your analysis only on this data. Do not invent or assume additional context.";
 export declare function withMeta(data: unknown, toolName: string, params: Record<string, unknown>, source?: string, note?: string): {
     _meta: {
         source: string;
         tool: string;
+        site_url: string | undefined;
         parameters: Record<string, unknown>;
         note: string;
     };

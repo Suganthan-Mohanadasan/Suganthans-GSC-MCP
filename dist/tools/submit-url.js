@@ -33,12 +33,18 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.getIndexingClient = getIndexingClient;
 exports.submitUrl = submitUrl;
 exports.submitBatch = submitBatch;
 const googleapis_1 = require("googleapis");
 const auth_js_1 = require("../auth.js");
 const oauth_js_1 = require("../oauth.js");
 const fs = __importStar(require("fs"));
+/**
+ * The Indexing API client, with its own credentials. It must not touch
+ * google.options(): the Search Console client shares that global, and an
+ * indexing only credential there broke every later Search Console call (#15).
+ */
 async function getIndexingClient() {
     const mode = (0, auth_js_1.getAuthMode)();
     if (mode === "oauth" && (0, oauth_js_1.getScopeTier)() === "readonly") {
@@ -47,20 +53,17 @@ async function getIndexingClient() {
     }
     if (mode === "oauth") {
         const oauth2Client = await (0, oauth_js_1.authenticateWithOAuth)();
-        googleapis_1.google.options({ auth: oauth2Client });
+        return googleapis_1.google.indexing({ version: "v3", auth: oauth2Client });
     }
-    else {
-        const keyFile = process.env.GSC_KEY_FILE;
-        if (!keyFile || !fs.existsSync(keyFile)) {
-            throw new Error("GSC_KEY_FILE is required for indexing API in service_account mode.");
-        }
-        const auth = new googleapis_1.google.auth.GoogleAuth({
-            keyFile,
-            scopes: ["https://www.googleapis.com/auth/indexing"],
-        });
-        googleapis_1.google.options({ auth });
+    const keyFile = process.env.GSC_KEY_FILE;
+    if (!keyFile || !fs.existsSync(keyFile)) {
+        throw new Error("GSC_KEY_FILE is required for indexing API in service_account mode.");
     }
-    return googleapis_1.google.indexing("v3");
+    const auth = new googleapis_1.google.auth.GoogleAuth({
+        keyFile,
+        scopes: ["https://www.googleapis.com/auth/indexing"],
+    });
+    return googleapis_1.google.indexing({ version: "v3", auth });
 }
 async function submitUrl(url, action = "URL_UPDATED") {
     try {

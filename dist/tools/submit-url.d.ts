@@ -1,3 +1,9 @@
+/**
+ * The Indexing API client, with its own credentials. It must not touch
+ * google.options(): the Search Console client shares that global, and an
+ * indexing only credential there broke every later Search Console call (#15).
+ */
+export declare function getIndexingClient(): Promise<import("googleapis").indexing_v3.Indexing>;
 interface SubmitResult {
     url: string;
     type: string;

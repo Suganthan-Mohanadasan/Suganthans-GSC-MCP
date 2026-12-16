@@ -34,10 +34,13 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getAuthMode = getAuthMode;
+exports.withSiteUrl = withSiteUrl;
+exports.currentSiteUrl = currentSiteUrl;
 exports.getConfig = getConfig;
 exports.getSearchConsoleClient = getSearchConsoleClient;
 const googleapis_1 = require("googleapis");
 const fs = __importStar(require("fs"));
+const node_async_hooks_1 = require("node:async_hooks");
 const oauth_js_1 = require("./oauth.js");
 let cachedClient = null;
 function getAuthMode() {
@@ -46,9 +49,24 @@ function getAuthMode() {
         return "oauth";
     return "service_account";
 }
+// Per-call property override. index.ts sets it from a tool's `site_url`
+// argument for the duration of that call; getConfig() then returns it as
+// siteUrl, so nested calls (fetchAllRows, inspectUrl, generate_report) use
+// the chosen property without every tool function threading it through.
+const siteUrlContext = new node_async_hooks_1.AsyncLocalStorage();
+function withSiteUrl(siteUrl, fn) {
+    const trimmed = siteUrl?.trim();
+    return trimmed ? siteUrlContext.run(trimmed, fn) : fn();
+}
+/** The property this call runs against, without throwing (for _meta). */
+function currentSiteUrl() {
+    return (siteUrlContext.getStore() ||
+        process.env.GSC_SITE_URL ||
+        process.env.GSC_SITE_URLS?.split(",").map((s) => s.trim()).find(Boolean));
+}
 function getConfig() {
     const mode = getAuthMode();
-    const siteUrl = process.env.GSC_SITE_URL;
+    const siteUrl = siteUrlContext.getStore() || process.env.GSC_SITE_URL;
     const siteUrls = process.env.GSC_SITE_URLS
         ? process.env.GSC_SITE_URLS.split(",").map((s) => s.trim()).filter(Boolean)
         : siteUrl
@@ -77,21 +95,39 @@ function getConfig() {
     }
     return { keyFile: undefined, siteUrl: siteUrl || siteUrls[0], siteUrls };
 }
+/**
+ * The service account key file. Kept apart from getConfig() because building
+ * the client needs credentials only: list_properties has to work before a
+ * default property is chosen, since it is how you find one.
+ */
+function serviceAccountKeyFile() {
+    const keyFile = process.env.GSC_KEY_FILE;
+    if (!keyFile) {
+        throw new Error("GSC_KEY_FILE environment variable is required in service_account mode. " +
+            "Set it to the path of your service account JSON key file, " +
+            "or switch to OAuth by setting GSC_AUTH_MODE=oauth.");
+    }
+    if (!fs.existsSync(keyFile)) {
+        throw new Error(`Service account key file not found at: ${keyFile}`);
+    }
+    return keyFile;
+}
 async function getServiceAccountClient() {
-    const { keyFile } = getConfig();
+    const keyFile = serviceAccountKeyFile();
     // Same scope set as the OAuth flow, including auth/indexing on the full
     // tier so submit_url / submit_batch work in service-account mode too (#2).
     const auth = new googleapis_1.google.auth.GoogleAuth({
         keyFile,
         scopes: (0, oauth_js_1.scopesForTier)((0, oauth_js_1.getScopeTier)()),
     });
-    googleapis_1.google.options({ auth });
-    return googleapis_1.google.searchconsole("v1");
+    // The client carries its own credentials. Setting them globally with
+    // google.options() let the Indexing API client replace them, after which
+    // every Search Console call failed with 403 until a restart (#15).
+    return googleapis_1.google.searchconsole({ version: "v1", auth });
 }
 async function getOAuthClient() {
     const oauth2Client = await (0, oauth_js_1.authenticateWithOAuth)();
-    googleapis_1.google.options({ auth: oauth2Client });
-    return googleapis_1.google.searchconsole("v1");
+    return googleapis_1.google.searchconsole({ version: "v1", auth: oauth2Client });
 }
 async function getSearchConsoleClient() {
     if (cachedClient)

@@ -4,6 +4,7 @@ exports.submitSitemap = submitSitemap;
 exports.listSitemaps = listSitemaps;
 const auth_js_1 = require("../auth.js");
 const oauth_js_1 = require("../oauth.js");
+const platform_js_1 = require("../platform.js");
 /**
  * The Sitemaps API accepts sc-domain: properties directly, so the configured
  * property is always tried as-is first (#7). The URL-prefix conversions stay
@@ -46,6 +47,15 @@ async function submitSitemap(sitemapUrl) {
     }
     const client = await (0, auth_js_1.getSearchConsoleClient)();
     const { siteUrl: configSiteUrl } = (0, auth_js_1.getConfig)();
+    if ((0, platform_js_1.isPlatformProperty)(configSiteUrl)) {
+        return {
+            siteUrl: configSiteUrl,
+            sitemapUrl: sitemapUrl || "",
+            success: false,
+            error: "Sitemaps are not available for platform properties (YouTube, Instagram, TikTok, X). " +
+                "Pass a website property in site_url to submit a sitemap.",
+        };
+    }
     const candidates = sitemapPropertyCandidates(configSiteUrl);
     let firstError = null;
     for (const property of candidates) {
@@ -74,6 +84,7 @@ async function submitSitemap(sitemapUrl) {
     };
 }
 async function listSitemaps() {
+    (0, platform_js_1.assertNotPlatformProperty)("The sitemaps list");
     const client = await (0, auth_js_1.getSearchConsoleClient)();
     const { siteUrl: configSiteUrl } = (0, auth_js_1.getConfig)();
     const candidates = sitemapPropertyCandidates(configSiteUrl);

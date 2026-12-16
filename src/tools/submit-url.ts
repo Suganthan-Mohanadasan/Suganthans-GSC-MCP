@@ -3,7 +3,12 @@ import { getAuthMode } from "../auth.js";
 import { authenticateWithOAuth, getScopeTier } from "../oauth.js";
 import * as fs from "fs";
 
-async function getIndexingClient() {
+/**
+ * The Indexing API client, with its own credentials. It must not touch
+ * google.options(): the Search Console client shares that global, and an
+ * indexing only credential there broke every later Search Console call (#15).
+ */
+export async function getIndexingClient() {
   const mode = getAuthMode();
 
   if (mode === "oauth" && getScopeTier() === "readonly") {
@@ -15,20 +20,18 @@ async function getIndexingClient() {
 
   if (mode === "oauth") {
     const oauth2Client = await authenticateWithOAuth();
-    google.options({ auth: oauth2Client });
-  } else {
-    const keyFile = process.env.GSC_KEY_FILE;
-    if (!keyFile || !fs.existsSync(keyFile)) {
-      throw new Error("GSC_KEY_FILE is required for indexing API in service_account mode.");
-    }
-    const auth = new google.auth.GoogleAuth({
-      keyFile,
-      scopes: ["https://www.googleapis.com/auth/indexing"],
-    });
-    google.options({ auth });
+    return google.indexing({ version: "v3", auth: oauth2Client });
   }
 
-  return google.indexing("v3");
+  const keyFile = process.env.GSC_KEY_FILE;
+  if (!keyFile || !fs.existsSync(keyFile)) {
+    throw new Error("GSC_KEY_FILE is required for indexing API in service_account mode.");
+  }
+  const auth = new google.auth.GoogleAuth({
+    keyFile,
+    scopes: ["https://www.googleapis.com/auth/indexing"],
+  });
+  return google.indexing({ version: "v3", auth });
 }
 
 interface SubmitResult {

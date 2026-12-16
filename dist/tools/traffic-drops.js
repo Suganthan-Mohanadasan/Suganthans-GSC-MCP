@@ -1,22 +1,33 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.AI_ANSWERS_DIAGNOSIS_FEWER = exports.AI_ANSWERS_DIAGNOSIS = void 0;
 exports.trafficDrops = trafficDrops;
 const analytics_js_1 = require("../analytics.js");
-async function trafficDrops(days = 28) {
+const attach_js_1 = require("../genai/attach.js");
+const split_js_1 = require("../genai/split.js");
+exports.AI_ANSWERS_DIAGNOSIS = "AI answers (more of this page's appearances were inside AI answers, where it is clicked less)";
+// The same finding the other way round: the page is clicked more inside AI
+// answers and was shown there less.
+exports.AI_ANSWERS_DIAGNOSIS_FEWER = "AI answers (fewer of this page's appearances were inside AI answers, where it is clicked more)";
+async function trafficDrops(days = 28, deps = { fetchAllRows: analytics_js_1.fetchAllRows, fetchGenAiRows: analytics_js_1.fetchGenAiRows }) {
     const current = (0, analytics_js_1.getDateRange)(days);
     const prior = (0, analytics_js_1.getPriorDateRange)(days);
     const [currentRows, priorRows] = await Promise.all([
-        (0, analytics_js_1.fetchAllRows)({ startDate: current.startDate, endDate: current.endDate, dimensions: ["page"] }),
-        (0, analytics_js_1.fetchAllRows)({ startDate: prior.startDate, endDate: prior.endDate, dimensions: ["page"] }),
+        deps.fetchAllRows({ startDate: current.startDate, endDate: current.endDate, dimensions: ["page"] }),
+        deps.fetchAllRows({ startDate: prior.startDate, endDate: prior.endDate, dimensions: ["page"] }),
     ]);
     const priorMap = new Map();
     for (const row of priorRows) {
         priorMap.set(row.keys[0], {
             clicks: row.clicks,
+            impressions: row.impressions,
             position: row.position,
             ctr: row.ctr,
         });
     }
+    const currentImpressions = new Map();
+    for (const row of currentRows)
+        currentImpressions.set(row.keys[0], row.impressions);
     const drops = [];
     for (const row of currentRows) {
         const page = row.keys[0];
@@ -64,5 +75,35 @@ async function trafficDrops(days = 28) {
         }
     }
     drops.sort((a, b) => a.clickChange - b.clickChange); // most negative first
-    return drops.slice(0, 50);
+    const top = drops.slice(0, 50);
+    // v2.6: split each drop into AI answers and everything else. Two extra
+    // calls; when either is unavailable the rows go out as they always did.
+    const [aiPrior, aiCurrent] = await Promise.all([
+        (0, attach_js_1.aiCountsByPage)(prior, deps.fetchGenAiRows),
+        (0, attach_js_1.aiCountsByPage)(current, deps.fetchGenAiRows),
+    ]);
+    // Nothing in either period means Google has no AI data for the property, and the rows go out as before.
+    if (aiPrior && aiCurrent && aiPrior.size + aiCurrent.size > 0) {
+        const zero = { clicks: 0, impressions: 0 };
+        for (const drop of top) {
+            const before = priorMap.get(drop.page);
+            const nowImpressions = currentImpressions.get(drop.page);
+            if (!before || nowImpressions === undefined)
+                continue; // disappeared pages keep their own diagnosis
+            const b = (0, split_js_1.breakdown)({ all: { clicks: before.clicks, impressions: before.impressions }, ai: aiPrior.get(drop.page) || zero }, { all: { clicks: drop.currentClicks, impressions: nowImpressions }, ai: aiCurrent.get(drop.page) || zero });
+            drop.aiAnswers = {
+                priorShareOfImpressions: b.inputs.prior.ai_share_of_impressions_pct,
+                currentShareOfImpressions: b.inputs.current.ai_share_of_impressions_pct,
+                clicksMovedWithAiShare: b.lines.more_or_fewer_inside_ai_answers,
+                verdict: b.verdict,
+            };
+            if (b.verdict === "mostly_share_inside_ai") {
+                drop.diagnosis =
+                    b.inputs.current.ai_share_of_impressions_pct >= b.inputs.prior.ai_share_of_impressions_pct
+                        ? exports.AI_ANSWERS_DIAGNOSIS
+                        : exports.AI_ANSWERS_DIAGNOSIS_FEWER;
+            }
+        }
+    }
+    return top;
 }
